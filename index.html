@@ -1517,65 +1517,48 @@ async function callClaude(userMsg, systemMsg) {
     throw new Error('Chưa có API key. Nhấn 🔑 để nhập Gemini API key.');
   }
 
-  // gemini-2.0-flash-lite: miễn phí, ổn định nhất hiện tại
-  const model = 'gemini-2.0-flash-lite';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-  const fullMsg = systemMsg ? `${systemMsg}\n\n${userMsg}` : userMsg;
-
-  const body = {
-    contents: [{ role: 'user', parts: [{ text: fullMsg }] }],
-    generationConfig: {
-      maxOutputTokens: 2048,
-      temperature: 0.4,
-      responseMimeType: 'text/plain'
-    },
-    safetySettings: [
-      { category: 'HARM_CATEGORY_HARASSMENT',        threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH',       threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' }
-    ]
-  };
-
-  let resp;
-  try {
-    resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-  } catch (networkErr) {
-    throw new Error('Không kết nối được Gemini API. Kiểm tra mạng internet.');
+  // Thử lần lượt các model miễn phí
+  const models = ['gemini-1.5-flash-latest', 'gemini-pro', 'gemini-1.0-pro'];
+  let lastErr = null;
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const fullMsg = systemMsg ? `${systemMsg}\n\n${userMsg}` : userMsg;
+    const body = {
+      contents: [{ role: 'user', parts: [{ text: fullMsg }] }],
+      generationConfig: { maxOutputTokens: 2048, temperature: 0.4 }
+    };
+    try {
+      let resp;
+      try {
+        resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+      } catch (networkErr) {
+        throw new Error('Không kết nối được Gemini API. Kiểm tra mạng internet.');
+      }
+      if (resp.status === 429) { lastErr = new Error('Vượt giới hạn miễn phí (429). Thử lại sau 1 phút.'); continue; }
+      if (resp.status === 404) { lastErr = new Error(`Model ${model} không tồn tại`); continue; }
+      if (!resp.ok) {
+        let errBody = {};
+        try { errBody = await resp.json(); } catch(_) {}
+        const msg = errBody?.error?.message || `HTTP ${resp.status}`;
+        if (resp.status === 400) throw new Error(`API key không hợp lệ: ${msg}`);
+        if (resp.status === 403) throw new Error('API key bị từ chối (403). Tạo key mới tại aistudio.google.com');
+        lastErr = new Error(`Lỗi ${resp.status}: ${msg}`); continue;
+      }
+      let data;
+      try { data = await resp.json(); } catch(_) { lastErr = new Error('Gemini trả về dữ liệu không hợp lệ.'); continue; }
+      const candidate = data.candidates?.[0];
+      if (!candidate) { lastErr = new Error('Gemini không trả về kết quả.'); continue; }
+      return candidate.content?.parts?.map(p => p.text || '').join('') || '';
+    } catch(e) {
+      if (e.message.includes('API key') || e.message.includes('403') || e.message.includes('mạng')) throw e;
+      lastErr = e;
+    }
   }
-
-  if (!resp.ok) {
-    let errBody = {};
-    try { errBody = await resp.json(); } catch(_) {}
-    const msg = errBody?.error?.message || `HTTP ${resp.status}`;
-    if (resp.status === 400) throw new Error(`API key không hợp lệ hoặc request lỗi: ${msg}`);
-    if (resp.status === 403) throw new Error('API key bị từ chối (403). Tạo key mới tại aistudio.google.com');
-    if (resp.status === 429) throw new Error('Vượt giới hạn miễn phí (429). Thử lại sau 1 phút.');
-    if (resp.status === 503) throw new Error('Gemini đang quá tải (503). Thử lại sau.');
-    throw new Error(`Gemini lỗi ${resp.status}: ${msg}`);
-  }
-
-  let data;
-  try { data = await resp.json(); } catch(_) {
-    throw new Error('Gemini trả về dữ liệu không hợp lệ.');
-  }
-
-  // Check for blocked content
-  const candidate = data.candidates?.[0];
-  if (!candidate) {
-    const reason = data.promptFeedback?.blockReason || 'UNKNOWN';
-    throw new Error(`Gemini từ chối xử lý nội dung (${reason}). Thử với tài liệu khác.`);
-  }
-  if (candidate.finishReason === 'SAFETY') {
-    throw new Error('Nội dung bị lọc bởi Gemini safety filter. Thử tài liệu khác.');
-  }
-
-  return candidate.content?.parts?.map(p => p.text || '').join('') || '';
+  throw lastErr || new Error('Tất cả model đều thất bại.');
 }
 
 // ─── API KEY MODAL ────────────────────────────────────────
