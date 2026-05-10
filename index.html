@@ -1517,8 +1517,8 @@ async function callClaude(userMsg, systemMsg) {
     throw new Error('Chưa có API key. Nhấn 🔑 để nhập Gemini API key.');
   }
 
-  // gemini-1.5-flash: miễn phí, ổn định, hỗ trợ tốt
-  const model = 'gemini-1.5-flash';
+  // gemini-2.0-flash-lite: miễn phí, ổn định nhất hiện tại
+  const model = 'gemini-2.0-flash-lite';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
   const fullMsg = systemMsg ? `${systemMsg}\n\n${userMsg}` : userMsg;
